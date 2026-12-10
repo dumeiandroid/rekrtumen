@@ -1383,7 +1383,9 @@ async function loadAC(){
     if(!d.success||!d.count){AC=ALL_CONFIG;WTL=[];UT=expand(ALL_CONFIG);return}
     const items=(d.data[0].x_02||'').split('|').map(s=>s.trim()).filter(Boolean);
     AC=[];WTL=[];UT=[];
-    for(const item of items){
+    for(let item of items){
+      // Alias: "who:kreplin" (atau "kreplin.txt"/"who:kreplin.txt") tetap dianggap Kraepelin
+      if(/^(who:)?\s*kreplin(\.txt)?$/i.test(item.trim()))item='kreplin';
       if(item.startsWith('who:')){const k=item.slice(4).trim(),w={fileKey:k,dataUrl:WHO_B+k+'.txt',data:null,_taskId:'who_'+k};WTL.push(w);UT.push({type:'who',ref:w})}
       else if(item==='kreplin'){const c=ALL_CONFIG.find(c=>c.id==='kreplin');if(c){AC.push(c);UT.push({type:'kreplin',ref:{...c,_taskId:'kreplin'}})}}
       else{const k=item.replace(/\.txt$/i,''),c=ALL_CONFIG.find(c=>(c.dataUrl||'').split('/').pop().replace(/\.txt$/i,'')==k);
@@ -2428,7 +2430,9 @@ async function loadFragment(url, containerId) {
   } catch (e) {
     console.error('[FRAGMENT] Gagal memuat', url, e);
     document.getElementById(containerId).innerHTML =
-      '<p style="color:var(--danger);padding:16px;text-align:center">⚠ Gagal memuat konten. Coba muat ulang halaman.</p>';
+      '<p style="color:var(--danger);padding:16px;text-align:center">⚠ Gagal memuat konten. Coba muat ulang halaman.</p>'
+      + '<p style="color:var(--muted);font-size:.72em;text-align:center;word-break:break-all;padding:0 16px 12px">'
+      + esc(url) + '<br>' + esc((e && e.message) || e) + '</p>';
   }
 }
 
