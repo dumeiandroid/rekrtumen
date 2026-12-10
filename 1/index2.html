@@ -400,8 +400,6 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(
       <button id="btnUlangSelfie" onclick="ulangSelfie()">🔄 Foto Ulang</button>
       <button id="btnKirimSelfie" onclick="kirimSelfie()">✅ Gunakan Foto Ini & Lanjutkan</button>
     </div>
-    <div id="selfieKameraErr" style="display:none;margin:0 auto 14px;max-width:360px;padding:10px 12px;background:#fef2f2;border:1.5px solid #fecaca;border-radius:10px;color:var(--danger);font-size:.85em;font-weight:600;">⚠ Kamera tidak dapat diakses. Anda dapat melewati langkah selfie.</div>
-    <button id="btnLewatiSelfie" type="button" onclick="lewatiSelfie()" style="display:block;margin:14px auto 0;background:none;border:none;color:var(--muted);font-size:.85em;text-decoration:underline;cursor:pointer;font-family:inherit;">Lewati selfie (kamera bermasalah) →</button>
   </div>
 </div>
 
@@ -1038,27 +1036,13 @@ function bukaKameraSelfie(){
   $('btnAmbilSelfie').style.display='block';
   $('btnUlangSelfie').style.display='none';
   $('btnKirimSelfie').style.display='none';
-  $('selfieKameraErr').style.display='none';
-  $('btnLewatiSelfie').style.display='block';
   ss('screenSelfie');
-  const gagalKamera=()=>{
-    // Kamera rusak / izin ditolak: tetap di layar selfie, tampilkan opsi lewati
-    $('selfieVideoWrap').style.display='none';
-    $('btnAmbilSelfie').style.display='none';
-    $('selfieKameraErr').style.display='block';
-  };
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){gagalKamera();return;}
   navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'user'},width:{ideal:1280},height:{ideal:960}}})
     .then(s=>{_selfieStream=s;$('selfieVideo').srcObject=s;})
-    .catch(gagalKamera);
-}
-
-// Lewati selfie (HP kamera rusak): lanjut alur yang sama tanpa upload foto.
-// foto_selfie diisi 'dilewati' agar pengecekan !bioCek.foto_selfie tidak
-// mengarahkan peserta kembali ke kamera saat login ulang.
-function lewatiSelfie(){
-  if(!confirm('Lanjutkan tanpa foto selfie?'))return;
-  kirimSelfie(true);
+    .catch(()=>{
+      alert('Gagal mengakses kamera. Pastikan izin kamera diberikan lalu coba lagi.');
+      ss('screenDaftar');
+    });
 }
 
 function tutupKameraSelfie(){
@@ -1095,29 +1079,19 @@ function ulangSelfie(){
   $('btnKirimSelfie').style.display='none';
 }
 
-async function kirimSelfie(skip){
-  skip=skip===true;
-  if(!skip&&!_selfieBlob){alert('Silakan ambil foto terlebih dahulu.');return;}
-  if(!_pendingBio)_pendingBio={};
+async function kirimSelfie(){
+  if(!_selfieBlob){alert('Silakan ambil foto terlebih dahulu.');return;}
   $('selfieActions').style.display='none';
-  $('btnLewatiSelfie').style.display='none';
-  $('selfieKameraErr').style.display='none';
   const loadEl=$('selfieLoading');loadEl.style.display='flex';
   const stTxt=$('selfieLoadingText');
   try{
-    let fotoUrl='dilewati';
-    if(!skip){
-      // 1. Upload selfie ke R2
-      stTxt.textContent='Mengunggah foto selfie...';
-      const fn=`psikotes/selfie_${Date.now()}.jpg`;
-      const fd=new FormData();fd.append('file',_selfieBlob);fd.append('customName',fn);
-      const r2=await fetch(R2,{method:'POST',headers:{'X-Custom-Auth':AUTH},body:fd}).then(r=>r.json());
-      if(!r2.success)throw new Error('Gagal upload foto: '+(r2.error||''));
-      fotoUrl=r2.url||r2.filename||fn;
-    }else{
-      tutupKameraSelfie();
-      _pendingBio.selfie_dilewati=true;
-    }
+    // 1. Upload selfie ke R2
+    stTxt.textContent='Mengunggah foto selfie...';
+    const fn=`psikotes/selfie_${Date.now()}.jpg`;
+    const fd=new FormData();fd.append('file',_selfieBlob);fd.append('customName',fn);
+    const r2=await fetch(R2,{method:'POST',headers:{'X-Custom-Auth':AUTH},body:fd}).then(r=>r.json());
+    if(!r2.success)throw new Error('Gagal upload foto: '+(r2.error||''));
+    const fotoUrl=r2.url||r2.filename||fn;
 
     // 2. Inject URL foto ke biodata
     _pendingBio.foto_selfie=fotoUrl;
@@ -1198,7 +1172,6 @@ async function kirimSelfie(skip){
   }catch(e){
     loadEl.style.display='none';
     $('selfieActions').style.display='flex';
-    $('btnLewatiSelfie').style.display='block';
     alert('⚠ '+e.message);
   }
 }
@@ -2277,7 +2250,7 @@ async function prosesCheckpointToken(){
 
 // ── Logout: reset sesi peserta, kembali ke daftar ──
 async function doLogout(dbId){
-  if(dbId&&cu)try{
+  try{
     // Reset flag logout di x_02
     let bioObj={};try{bioObj=JSON.parse(cu.x_02||'{}')}catch{}
     bioObj.logout=false;
@@ -2296,10 +2269,6 @@ async function doLogout(dbId){
   const inpT=$('inputTokenMain');if(inpT)inpT.value='';
   stopGlobalPolling();
   stopLogoutPoll();
-  cu=null;
-  tampilTopBarId();
-  cekTombolLogout(false);
-  const bt=$('btnLoginTokenMain');if(bt){bt.disabled=false;bt.innerHTML='Masuk →';}
   hl();
   ss('screenDaftar');
   loadPaket();
@@ -2310,20 +2279,8 @@ function tampilTopBarId(){
   const el=document.getElementById('topBarId');
   if(!el)return;
   const id=localStorage.getItem('db_id');
-  const bl=document.getElementById('btnLogoutBulat');
-  if(id){el.textContent='ID: '+id;el.style.display='inline-block';if(bl)bl.style.display='inline-flex';}
-  else{el.style.display='none';if(bl)bl.style.display='none';}
-}
-
-// Tombol bulat di samping ID (tanpa label): logout sesi peserta
-async function logoutBulat(){
-  if(!confirm('Keluar dari sesi ini?'))return;
-  try{clearInterval(ti)}catch{}
-  try{if(typeof _kTimer!=='undefined'&&_kTimer){clearInterval(_kTimer);_kTimer=null}}catch{}
-  try{tutupKameraSelfie()}catch{}
-  const ov=document.getElementById('refreshWarningOverlay');if(ov)ov.style.display='none';
-  sl('Keluar...');
-  await doLogout(localStorage.getItem('db_id'));
+  if(id){el.textContent='ID: '+id;el.style.display='inline-block';}
+  else{el.style.display='none';}
 }
 
 function cekTombolLogout(aktif){
@@ -3235,12 +3192,7 @@ async function kreplinSelesai(){
 </div>
 
 <button id="btnLogoutPeserta" style="display:none;position:fixed;bottom:46px;right:12px;z-index:2147483647;background:#dc2626;color:white;border:none;border-radius:8px;padding:6px 14px;font-size:.82em;font-weight:700;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2);font-family:'Segoe UI',sans-serif;" onclick="doLogout(localStorage.getItem('db_id'))">🔓 Ganti Peserta</button>
-<div id="topBarIdWrap" style="position:fixed;bottom:12px;right:12px;z-index:2147483647;display:flex;align-items:center;gap:6px;">
-  <button id="btnLogoutBulat" type="button" onclick="logoutBulat()" style="display:none;width:26px;height:26px;border-radius:50%;padding:0;border:2px solid #6366f1;background:#e0e7ff;color:#4338ca;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2);align-items:center;justify-content:center;">
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg>
-  </button>
-  <div id="topBarId" style="display:none;font-size:.78em;font-weight:700;color:#4338ca;background:#e0e7ff;border:2px solid #6366f1;border-radius:8px;padding:4px 12px;font-family:'Courier New',monospace;box-shadow:0 2px 8px rgba(0,0,0,.2);pointer-events:none;">ID: —</div>
-</div>
+<div id="topBarId" style="display:none;position:fixed;bottom:12px;right:12px;z-index:2147483647;font-size:.78em;font-weight:700;color:#4338ca;background:#e0e7ff;border:2px solid #6366f1;border-radius:8px;padding:4px 12px;font-family:'Courier New',monospace;box-shadow:0 2px 8px rgba(0,0,0,.2);pointer-events:none;">ID: —</div>
 
 <!-- ══ OVERLAY PERINGATAN REFRESH ══ -->
 <div id="refreshWarningOverlay" style="display:none;position:fixed;inset:0;z-index:2147483646;background:rgba(15,23,42,.82);backdrop-filter:blur(4px);align-items:center;justify-content:center;">

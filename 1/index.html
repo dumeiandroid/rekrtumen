@@ -400,6 +400,8 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--bg);color:var(
       <button id="btnUlangSelfie" onclick="ulangSelfie()">🔄 Foto Ulang</button>
       <button id="btnKirimSelfie" onclick="kirimSelfie()">✅ Gunakan Foto Ini & Lanjutkan</button>
     </div>
+    <div id="selfieKameraErr" style="display:none;margin:0 auto 14px;max-width:360px;padding:10px 12px;background:#fef2f2;border:1.5px solid #fecaca;border-radius:10px;color:var(--danger);font-size:.85em;font-weight:600;">⚠ Kamera tidak dapat diakses. Anda dapat melewati langkah selfie.</div>
+    <button id="btnLewatiSelfie" type="button" onclick="lewatiSelfie()" style="display:block;margin:14px auto 0;background:none;border:none;color:var(--muted);font-size:.85em;text-decoration:underline;cursor:pointer;font-family:inherit;">Lewati selfie (kamera bermasalah) →</button>
   </div>
 </div>
 
@@ -1036,13 +1038,27 @@ function bukaKameraSelfie(){
   $('btnAmbilSelfie').style.display='block';
   $('btnUlangSelfie').style.display='none';
   $('btnKirimSelfie').style.display='none';
+  $('selfieKameraErr').style.display='none';
+  $('btnLewatiSelfie').style.display='block';
   ss('screenSelfie');
+  const gagalKamera=()=>{
+    // Kamera rusak / izin ditolak: tetap di layar selfie, tampilkan opsi lewati
+    $('selfieVideoWrap').style.display='none';
+    $('btnAmbilSelfie').style.display='none';
+    $('selfieKameraErr').style.display='block';
+  };
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){gagalKamera();return;}
   navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'user'},width:{ideal:1280},height:{ideal:960}}})
     .then(s=>{_selfieStream=s;$('selfieVideo').srcObject=s;})
-    .catch(()=>{
-      alert('Gagal mengakses kamera. Pastikan izin kamera diberikan lalu coba lagi.');
-      ss('screenDaftar');
-    });
+    .catch(gagalKamera);
+}
+
+// Lewati selfie (HP kamera rusak): lanjut alur yang sama tanpa upload foto.
+// foto_selfie diisi 'dilewati' agar pengecekan !bioCek.foto_selfie tidak
+// mengarahkan peserta kembali ke kamera saat login ulang.
+function lewatiSelfie(){
+  if(!confirm('Lanjutkan tanpa foto selfie?'))return;
+  kirimSelfie(true);
 }
 
 function tutupKameraSelfie(){
@@ -1079,19 +1095,29 @@ function ulangSelfie(){
   $('btnKirimSelfie').style.display='none';
 }
 
-async function kirimSelfie(){
-  if(!_selfieBlob){alert('Silakan ambil foto terlebih dahulu.');return;}
+async function kirimSelfie(skip){
+  skip=skip===true;
+  if(!skip&&!_selfieBlob){alert('Silakan ambil foto terlebih dahulu.');return;}
+  if(!_pendingBio)_pendingBio={};
   $('selfieActions').style.display='none';
+  $('btnLewatiSelfie').style.display='none';
+  $('selfieKameraErr').style.display='none';
   const loadEl=$('selfieLoading');loadEl.style.display='flex';
   const stTxt=$('selfieLoadingText');
   try{
-    // 1. Upload selfie ke R2
-    stTxt.textContent='Mengunggah foto selfie...';
-    const fn=`psikotes/selfie_${Date.now()}.jpg`;
-    const fd=new FormData();fd.append('file',_selfieBlob);fd.append('customName',fn);
-    const r2=await fetch(R2,{method:'POST',headers:{'X-Custom-Auth':AUTH},body:fd}).then(r=>r.json());
-    if(!r2.success)throw new Error('Gagal upload foto: '+(r2.error||''));
-    const fotoUrl=r2.url||r2.filename||fn;
+    let fotoUrl='dilewati';
+    if(!skip){
+      // 1. Upload selfie ke R2
+      stTxt.textContent='Mengunggah foto selfie...';
+      const fn=`psikotes/selfie_${Date.now()}.jpg`;
+      const fd=new FormData();fd.append('file',_selfieBlob);fd.append('customName',fn);
+      const r2=await fetch(R2,{method:'POST',headers:{'X-Custom-Auth':AUTH},body:fd}).then(r=>r.json());
+      if(!r2.success)throw new Error('Gagal upload foto: '+(r2.error||''));
+      fotoUrl=r2.url||r2.filename||fn;
+    }else{
+      tutupKameraSelfie();
+      _pendingBio.selfie_dilewati=true;
+    }
 
     // 2. Inject URL foto ke biodata
     _pendingBio.foto_selfie=fotoUrl;
@@ -1172,6 +1198,7 @@ async function kirimSelfie(){
   }catch(e){
     loadEl.style.display='none';
     $('selfieActions').style.display='flex';
+    $('btnLewatiSelfie').style.display='block';
     alert('⚠ '+e.message);
   }
 }
@@ -2250,7 +2277,7 @@ async function prosesCheckpointToken(){
 
 // ── Logout: reset sesi peserta, kembali ke daftar ──
 async function doLogout(dbId){
-  try{
+  if(dbId&&cu)try{
     // Reset flag logout di x_02
     let bioObj={};try{bioObj=JSON.parse(cu.x_02||'{}')}catch{}
     bioObj.logout=false;
@@ -2269,6 +2296,10 @@ async function doLogout(dbId){
   const inpT=$('inputTokenMain');if(inpT)inpT.value='';
   stopGlobalPolling();
   stopLogoutPoll();
+  cu=null;
+  tampilTopBarId();
+  cekTombolLogout(false);
+  const bt=$('btnLoginTokenMain');if(bt){bt.disabled=false;bt.innerHTML='Masuk →';}
   hl();
   ss('screenDaftar');
   loadPaket();
@@ -2279,8 +2310,24 @@ function tampilTopBarId(){
   const el=document.getElementById('topBarId');
   if(!el)return;
   const id=localStorage.getItem('db_id');
-  if(id){el.textContent='ID: '+id;el.style.display='inline-block';}
-  else{el.style.display='none';}
+  const bl=document.getElementById('btnLogoutBulat');
+  if(id){el.textContent='ID: '+id;el.style.display='inline-block';if(bl)bl.classList.add('tampil');}
+  else{el.style.display='none';if(bl)bl.classList.remove('tampil');}
+}
+
+// Sinkronkan tampilan ID + tombol logout tiap 2 detik (tanpa request ke server),
+// supaya tetap tampil di semua layar termasuk layar penutup/selesai.
+setInterval(()=>{try{tampilTopBarId()}catch{}},2000);
+
+// Tombol bulat di samping ID (tanpa label): logout sesi peserta
+async function logoutBulat(){
+  if(!confirm('Keluar dari sesi ini?'))return;
+  try{clearInterval(ti)}catch{}
+  try{if(typeof _kTimer!=='undefined'&&_kTimer){clearInterval(_kTimer);_kTimer=null}}catch{}
+  try{tutupKameraSelfie()}catch{}
+  const ov=document.getElementById('refreshWarningOverlay');if(ov)ov.style.display='none';
+  sl('Keluar...');
+  await doLogout(localStorage.getItem('db_id'));
 }
 
 function cekTombolLogout(aktif){
@@ -3192,7 +3239,18 @@ async function kreplinSelesai(){
 </div>
 
 <button id="btnLogoutPeserta" style="display:none;position:fixed;bottom:46px;right:12px;z-index:2147483647;background:#dc2626;color:white;border:none;border-radius:8px;padding:6px 14px;font-size:.82em;font-weight:700;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.2);font-family:'Segoe UI',sans-serif;" onclick="doLogout(localStorage.getItem('db_id'))">🔓 Ganti Peserta</button>
-<div id="topBarId" style="display:none;position:fixed;bottom:12px;right:12px;z-index:2147483647;font-size:.78em;font-weight:700;color:#4338ca;background:#e0e7ff;border:2px solid #6366f1;border-radius:8px;padding:4px 12px;font-family:'Courier New',monospace;box-shadow:0 2px 8px rgba(0,0,0,.2);pointer-events:none;">ID: —</div>
+<div id="topBarIdWrap" style="position:fixed;bottom:12px;right:12px;z-index:2147483647;display:flex;align-items:center;gap:6px;">
+  <button id="btnLogoutBulat" type="button" onclick="logoutBulat()">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M12 3v9"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg>
+  </button>
+  <style>
+    #btnLogoutBulat{display:none;width:28px!important;height:28px!important;min-width:28px!important;border-radius:50%!important;padding:0!important;margin:0!important;border:2px solid #b91c1c!important;background:#dc2626!important;color:#fff!important;cursor:pointer;box-shadow:0 2px 8px rgba(220,38,38,.35)!important;align-items:center;justify-content:center;opacity:1!important;visibility:visible!important;position:static!important}
+    #btnLogoutBulat.tampil{display:inline-flex!important}
+    #btnLogoutBulat:hover{background:#b91c1c!important}
+    #btnLogoutBulat svg{display:block;stroke:#fff}
+  </style>
+  <div id="topBarId" style="display:none;font-size:.78em;font-weight:700;color:#4338ca;background:#e0e7ff;border:2px solid #6366f1;border-radius:8px;padding:4px 12px;font-family:'Courier New',monospace;box-shadow:0 2px 8px rgba(0,0,0,.2);pointer-events:none;">ID: —</div>
+</div>
 
 <!-- ══ OVERLAY PERINGATAN REFRESH ══ -->
 <div id="refreshWarningOverlay" style="display:none;position:fixed;inset:0;z-index:2147483646;background:rgba(15,23,42,.82);backdrop-filter:blur(4px);align-items:center;justify-content:center;">
